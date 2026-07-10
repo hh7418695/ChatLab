@@ -4,12 +4,7 @@ import * as path from 'path'
 import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import type { FastifyInstance } from 'fastify'
-import {
-  ArchiveImportError,
-  ArchiveImportSourceManager,
-  appLogger,
-  type DatabaseManager,
-} from '@openchatlab/node-runtime'
+import { ArchiveImportError, ArchiveImportSourceManager, type DatabaseManager } from '@openchatlab/node-runtime'
 import {
   streamImport,
   incrementalImport,
@@ -30,7 +25,6 @@ interface ImportRouteOptions {
   sourceManager?: ArchiveImportSourceManager
   runPreparedImport?: (
     manifestPath: string,
-    formatId: string,
     onProgress: (progress: unknown) => void
   ) => Promise<{ success: boolean; sessionId?: string; error?: string; messageCount?: number; memberCount?: number }>
 }
@@ -50,39 +44,6 @@ function cleanupTemp(...paths: string[]) {
   }
 }
 
-function stripImportPreviewControls(value: string): string {
-  return value
-    .replace(/\uFEFF/g, '')
-    .replace(/\u200E/g, '')
-    .replace(/\u200F/g, '')
-    .replace(/\u200B/g, '')
-    .replace(/\u200C/g, '')
-    .replace(/\u200D/g, '')
-    .replace(/\u2060/g, '')
-}
-
-function buildImportDebugPreview(
-  filePath: string
-): Array<{ line: number; length: number; timestampLike: string | null }> {
-  try {
-    const content = fs.readFileSync(filePath, 'utf-8')
-    const lines = content.split(/\r?\n/)
-    const preview: Array<{ line: number; length: number; timestampLike: string | null }> = []
-    for (let index = 0; index < lines.length && preview.length < 8; index++) {
-      const line = stripImportPreviewControls(lines[index]).trim()
-      if (!line) continue
-      preview.push({
-        line: index + 1,
-        length: line.length,
-        timestampLike: line.match(/^\[([^\]]+)\]/)?.[1] ?? line.match(/^(.*?)\s+-\s+/)?.[1] ?? null,
-      })
-    }
-    return preview
-  } catch {
-    return []
-  }
-}
-
 export function registerImportRoutes(
   server: FastifyInstance,
   dbManager: DatabaseManager,
@@ -95,9 +56,9 @@ export function registerImportRoutes(
     })
   const runPreparedImport =
     options.runPreparedImport ??
-    (async (manifestPath: string, formatId: string, onProgress: (progress: unknown) => void) => {
+    (async (manifestPath: string, onProgress: (progress: unknown) => void) => {
       const result = await streamImport(dbManager, manifestPath, {
-        formatId,
+        formatId: 'google-chat-takeout',
         nativeBinding: resolveNativeBinding(),
         onProgress: onProgress as any,
       })
@@ -159,10 +120,9 @@ export function registerImportRoutes(
       }
 
       try {
-        const result = await sourceManager.withMaterializedChat(request.params.sourceId, chatId, (materialized) => {
-          const formatId = materialized.formatId ?? 'google-chat-takeout'
-          return runPreparedImport(materialized.manifestPath, formatId, (progress) => sendEvent('progress', progress))
-        })
+        const result = await sourceManager.withMaterializedChat(request.params.sourceId, chatId, (manifestPath) =>
+          runPreparedImport(manifestPath, (progress) => sendEvent('progress', progress))
+        )
         if (result.success) {
           sendEvent('done', result)
         } else {
@@ -276,17 +236,7 @@ export function registerImportRoutes(
           memberCount: 0,
         })
       } else {
-        const detectedFormat = detectFormat(tmpPath)
-        appLogger.warn('import', 'CLI Web import failed', {
-          filename: data.filename || 'upload',
-          sizeBytes: fs.statSync(tmpPath).size,
-          requestedFormatId: formatId ?? null,
-          detectedFormat: detectedFormat ? `${detectedFormat.name} (${detectedFormat.id})` : null,
-          error: result.error,
-          diagnostics: result.diagnostics,
-          preview: buildImportDebugPreview(tmpPath),
-        })
-        sendEvent('error', { success: false, error: result.error, diagnostics: result.diagnostics })
+        sendEvent('error', { success: false, error: result.error })
       }
     } catch (err) {
       sendEvent('error', { success: false, error: err instanceof Error ? err.message : String(err) })

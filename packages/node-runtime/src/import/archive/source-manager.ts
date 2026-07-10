@@ -4,8 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { ZipArchiveReader } from './archive-reader'
 import { ArchiveImportError } from './errors'
 import { GoogleChatTakeoutResolver } from './google-chat-resolver'
-import { WhatsAppZipResolver } from './whatsapp-zip-resolver'
-import type { ArchiveResolver, MaterializedImport, PreparedImportSource } from './types'
+import type { ArchiveResolver, PreparedImportSource } from './types'
 
 const DEFAULT_TTL_MS = 30 * 60 * 1000
 
@@ -36,7 +35,7 @@ export class ArchiveImportSourceManager {
     this.tempRoot = options.tempRoot ?? path.join(process.cwd(), '.chatlab-import-sources')
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
     this.now = options.now ?? Date.now
-    this.resolvers = options.resolvers ?? [new GoogleChatTakeoutResolver(), new WhatsAppZipResolver()]
+    this.resolvers = options.resolvers ?? [new GoogleChatTakeoutResolver()]
     fs.mkdirSync(this.tempRoot, { recursive: true })
   }
 
@@ -93,7 +92,7 @@ export class ArchiveImportSourceManager {
   async withMaterializedChat<T>(
     sourceId: string,
     chatId: string,
-    handler: (materialized: MaterializedImport) => Promise<T>
+    handler: (manifestPath: string) => Promise<T>
   ): Promise<T> {
     const record = await this.getActiveRecord(sourceId)
     const chat = record.descriptor.chats.find((item) => item.chatId === chatId)
@@ -107,7 +106,7 @@ export class ArchiveImportSourceManager {
     try {
       const reader = new ZipArchiveReader(record.archivePath)
       const materialized = await record.resolver.materialize(reader, chat, materializedDir)
-      return await handler(materialized)
+      return await handler(materialized.manifestPath)
     } finally {
       this.removePath(materializedDir)
     }

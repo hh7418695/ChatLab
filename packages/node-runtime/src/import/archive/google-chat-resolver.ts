@@ -223,6 +223,6 @@ export class GoogleChatTakeoutResolver implements ArchiveResolver {
       ),
       { encoding: 'utf8', flag: 'wx' }
     )
-    return { manifestPath, formatId: 'google-chat-takeout' }
+    return { manifestPath }
   }
 }

@@ -67,10 +67,9 @@ describe('ArchiveImportSourceManager', () => {
       const source = await manager.prepareLocalArchive(zipPath)
       let successDir = ''
 
-      const result = await manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', async (materialized) => {
-        successDir = dirname(materialized.manifestPath)
-        assert.equal(existsSync(materialized.manifestPath), true)
-        assert.equal(materialized.formatId, 'google-chat-takeout')
+      const result = await manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', async (manifestPath) => {
+        successDir = dirname(manifestPath)
+        assert.equal(existsSync(manifestPath), true)
         return 'ok'
       })
       assert.equal(result, 'ok')
@@ -79,8 +78,8 @@ describe('ArchiveImportSourceManager', () => {
       let errorDir = ''
       await assert.rejects(
         () =>
-          manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', async (materialized) => {
-            errorDir = dirname(materialized.manifestPath)
+          manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', async (manifestPath) => {
+            errorDir = dirname(manifestPath)
             throw new Error('handler failed')
           }),
         /handler failed/

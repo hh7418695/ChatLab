@@ -34,19 +34,6 @@ function createTakeoutZip(zipPath: string): void {
   ])
 }
 
-function createWhatsAppZip(zipPath: string): void {
-  writeZipFixture(zipPath, [
-    {
-      name: '_chat.txt',
-      content: [
-        '[2026/7/9 23:39:03] Messages and calls are end-to-end encrypted.',
-        '[2026/7/9 02:28:09] Alice: Hey',
-        '[2026/7/9 02:28:37] Bob: Hi',
-      ].join('\n'),
-    },
-  ])
-}
-
 function multipartPayload(fileName: string, file: Buffer): { payload: Buffer; contentType: string } {
   const boundary = '----chatlab-import-source-test'
   const header = Buffer.from(
@@ -76,12 +63,10 @@ describe('CLI Web archive import source routes', () => {
 
       const manager = new ArchiveImportSourceManager({ tempRoot: join(dir, 'sources') })
       const importedManifests: string[] = []
-      const importedFormats: string[] = []
       registerImportRoutes(app, {} as any, {
         sourceManager: manager,
-        runPreparedImport: async (manifestPath, formatId) => {
+        runPreparedImport: async (manifestPath) => {
           importedManifests.push(readFileSync(manifestPath, 'utf8'))
-          importedFormats.push(formatId)
           return { success: true, sessionId: `session-${importedManifests.length}` }
         },
       })
@@ -110,7 +95,6 @@ describe('CLI Web archive import source routes', () => {
         assert.match(response.body, new RegExp(`session-${index + 1}`))
       }
       assert.equal(importedManifests.length, 2)
-      assert.deepEqual(importedFormats, ['google-chat-takeout', 'google-chat-takeout'])
 
       for (let index = 0; index < 2; index++) {
         const response = await app.inject({
@@ -153,54 +137,6 @@ describe('CLI Web archive import source routes', () => {
       })
       assert.equal(missing.statusCode, 200)
       assert.match(missing.body, /error\.import_source_not_found/)
-    } finally {
-      await app.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('uploads and imports a WhatsApp ZIP with the TXT parser format', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'chatlab-import-source-whatsapp-route-'))
-    const app = Fastify()
-    try {
-      const zipPath = join(dir, 'whatsapp.zip')
-      createWhatsAppZip(zipPath)
-      await app.register(multipart, { limits: { fileSize: 20 * 1024 * 1024 } })
-
-      const manager = new ArchiveImportSourceManager({ tempRoot: join(dir, 'sources') })
-      const imported: Array<{ content: string; formatId: string }> = []
-      registerImportRoutes(app, {} as any, {
-        sourceManager: manager,
-        runPreparedImport: async (manifestPath, formatId) => {
-          imported.push({ content: readFileSync(manifestPath, 'utf8'), formatId })
-          return { success: true, sessionId: 'whatsapp-session' }
-        },
-      })
-
-      const body = multipartPayload('whatsapp.zip', readFileSync(zipPath))
-      const prepare = await app.inject({
-        method: 'POST',
-        url: '/_web/import-sources',
-        headers: { 'content-type': body.contentType },
-        payload: body.payload,
-      })
-      assert.equal(prepare.statusCode, 200)
-      const prepared = prepare.json()
-      assert.equal(prepared.success, true)
-      assert.equal(prepared.source.platform, 'whatsapp')
-      assert.equal(prepared.source.formatId, 'whatsapp-zip')
-      assert.equal(prepared.source.chats[0].chatId, '_chat.txt')
-
-      const response = await app.inject({
-        method: 'POST',
-        url: `/_web/import-sources/${prepared.source.sourceId}/import`,
-        payload: { chatId: '_chat.txt' },
-      })
-      assert.equal(response.statusCode, 200)
-      assert.match(response.body, /event: done/)
-      assert.equal(imported.length, 1)
-      assert.equal(imported[0].formatId, 'whatsapp-native-txt')
-      assert.match(imported[0].content, /Bob: Hi/)
     } finally {
       await app.close()
       rmSync(dir, { recursive: true, force: true })

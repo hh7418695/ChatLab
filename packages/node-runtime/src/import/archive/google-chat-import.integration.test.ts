@@ -57,9 +57,7 @@ describe('Google Chat archive import integration', () => {
         const manager = new ArchiveImportSourceManager({ tempRoot: join(dir, 'temp') })
         const source = await manager.prepareLocalArchive(zipPath)
 
-        const parsed = await manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', (materialized) =>
-          parseFileSync(materialized.manifestPath)
-        )
+        const parsed = await manager.withMaterializedChat(source.sourceId, 'Groups/DM sample', parseFileSync)
         assert.equal(parsed.meta.platform, KNOWN_PLATFORMS.GOOGLE_CHAT)
         assert.equal(parsed.meta.type, ChatType.PRIVATE)
         assert.equal(parsed.messages[0].timestamp, Date.UTC(2026, 4, 29, 3, 0, 29) / 1000)

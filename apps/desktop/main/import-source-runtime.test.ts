@@ -42,9 +42,8 @@ describe('desktop archive import runtime', () => {
         manager,
         source.sourceId,
         'Groups/DM sample',
-        async (materialized) => {
-          assert.equal(materialized.formatId, 'google-chat-takeout')
-          assert.equal(JSON.parse(readFileSync(materialized.manifestPath, 'utf8')).chatId, 'Groups/DM sample')
+        async (manifestPath) => {
+          assert.equal(JSON.parse(readFileSync(manifestPath, 'utf8')).chatId, 'Groups/DM sample')
           return { success: true, sessionId: 'session-1' }
         }
       )

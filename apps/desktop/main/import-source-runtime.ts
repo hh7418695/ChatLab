@@ -2,7 +2,6 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import { ArchiveImportSourceManager } from '../../../packages/node-runtime/src/import/archive/source-manager'
-import type { MaterializedImport } from '../../../packages/node-runtime/src/import/archive/types'
 
 let sourceManager: ArchiveImportSourceManager | null = null
 
@@ -19,7 +18,7 @@ export async function importPreparedChatWithSource<T>(
   manager: ArchiveImportSourceManager,
   sourceId: string,
   chatId: string,
-  importer: (materialized: MaterializedImport) => Promise<T>
+  importer: (manifestPath: string) => Promise<T>
 ): Promise<T> {
   return manager.withMaterializedChat(sourceId, chatId, importer)
 }

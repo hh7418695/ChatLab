@@ -32,7 +32,6 @@ export interface PreparedImportChat {
 
 export interface MaterializedImport {
   manifestPath: string
-  formatId?: string
 }
 
 export interface PreparedImportSource {
