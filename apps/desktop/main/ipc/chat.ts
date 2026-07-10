@@ -55,7 +55,7 @@ export function registerChatHandlers(ctx: IpcContext): void {
         defaultPath: app.getPath('documents'),
         properties: ['openFile'],
         filters: [
-          { name: t('dialog.chatRecords'), extensions: ['json', 'jsonl', 'txt'] },
+          { name: t('dialog.chatRecords'), extensions: ['json', 'jsonl', 'txt', 'zip'] },
           { name: t('dialog.allFiles'), extensions: ['*'] },
         ],
         buttonLabel: t('dialog.import'),
@@ -127,9 +127,9 @@ export function registerChatHandlers(ctx: IpcContext): void {
         getArchiveImportSourceManager(),
         sourceId,
         chatId,
-        (manifestPath) =>
+        (materialized) =>
           worker.streamImport(
-            manifestPath,
+            materialized.manifestPath,
             (progress: ParseProgress) => {
               win.webContents.send('chat:importProgress', {
                 stage: progress.stage,
@@ -140,7 +140,7 @@ export function registerChatHandlers(ctx: IpcContext): void {
                 messagesProcessed: progress.messagesProcessed,
               })
             },
-            { formatId: 'google-chat-takeout' }
+            { formatId: materialized.formatId ?? 'google-chat-takeout' }
           )
       )
       return {

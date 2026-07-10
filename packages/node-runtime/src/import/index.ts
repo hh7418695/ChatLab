@@ -35,6 +35,7 @@ export type {
 export { ZipArchiveReader, validateArchiveEntryName } from './archive/archive-reader'
 export { ArchiveImportError } from './archive/errors'
 export { GoogleChatTakeoutResolver } from './archive/google-chat-resolver'
+export { WhatsAppZipResolver } from './archive/whatsapp-zip-resolver'
 export { ArchiveImportSourceManager } from './archive/source-manager'
 export type {
   ArchiveEntrySummary,

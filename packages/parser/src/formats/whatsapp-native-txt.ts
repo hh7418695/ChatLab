@@ -49,6 +49,26 @@ function extractNameFromFilePath(filePath: string): string {
   return basename.replace(/\.txt$/i, '') || '未知聊天'
 }
 
+function hasExplicitChatName(filePath: string): boolean {
+  const basename = path.basename(filePath)
+  return /^与.+?的\s*WhatsApp\s*聊天\.txt$/i.test(basename) || /^與.+?的\s*WhatsApp\s*對話\.txt$/i.test(basename)
+}
+
+function isPlaceholderChatName(name: string): boolean {
+  return /^_?chat$/i.test(name) || /^whatsapp(?:[-_\s].*)?$/i.test(name)
+}
+
+function inferPrivateChatNameFromMembers(memberMap: Map<string, MemberInfo>, fallbackName: string): string {
+  if (!isPlaceholderChatName(fallbackName)) return fallbackName
+
+  const members = Array.from(memberMap.values()).filter((member) => member.platformId !== 'system')
+  if (members.length === 0) return fallbackName
+  if (members.length === 1) return members[0].nickname
+
+  const nonSelfMember = members.find((member) => !/^me$|^i$|^myself$|^我$|^自己$|^本人$/i.test(member.nickname.trim()))
+  return nonSelfMember?.nickname || members[0].nickname
+}
+
 // ==================== 特征定义 ====================
 
 export const feature: FormatFeature = {
@@ -65,8 +85,8 @@ export const feature: FormatFeature = {
       /訊息與通話已受端對端加密保護/, // 繁体中文加密提示（WhatsApp 独有）
       /Messages and calls are end-to-end encrypted/i, // 英文加密提示（WhatsApp 独有）
       /你发送给自己的消息已进行端到端加密/, // 简体中文自己对话提示（WhatsApp 独有）
-      /\d{1,4}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2} - /, // 消息行格式特征（无方括号，含 " - " 分隔符，WhatsApp 独有）
-      /\[\d{1,4}\/\d{1,2}\/\d{2,4}[\s,].*\d{1,2}:\d{2}:\d{2}.*\] /, // 消息行格式特征（方括号 + 含日期和时间的时间戳，兼容各地区变体）
+      /\d{1,4}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u2009\u202F]*(?:AM|PM|A\.M\.|P\.M\.|上午|下午|午前|午後|오전|오후))?\s+- /i, // 消息行格式特征（无方括号，含 " - " 分隔符，WhatsApp 独有）
+      /\[\d{1,4}\/\d{1,2}\/\d{1,4}[\s,].*\d{1,2}:\d{2}(?::\d{2})?.*\] /, // 消息行格式特征（方括号 + 含日期和时间的时间戳，兼容各地区变体）
     ],
     // 文件名特征：与xxx的 WhatsApp 聊天.txt
     filename: [/^与.+的\s*WhatsApp\s*聊天\.txt$/i, /^與.+的\s*WhatsApp\s*對話\.txt$/i, /WhatsApp/i],
@@ -87,8 +107,9 @@ function cleanLine(line: string): string {
 // ==================== 消息头正则 ====================
 
 // 格式1（无方括号）：日期/日期/日期[,] 时:分 - 内容
-// 兼容各地区变体：YYYY/MM/DD HH:MM | DD/MM/YYYY, HH:MM | M/D/YY, HH:MM
-const MESSAGE_LINE_REGEX_V1 = /^(\d{1,4}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}) - (.+)$/
+// 兼容各地区变体：YYYY/MM/DD HH:MM | DD/MM/YYYY, HH:MM | M/D/YY, HH:MM AM
+const MESSAGE_LINE_REGEX_V1 =
+  /^(\d{1,4}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u2009\u202F]*(?:AM|PM|A\.M\.|P\.M\.|上午|下午|午前|午後|오전|오후))?) - (.+)$/i
 
 // 格式2（方括号格式）：宽松捕获 [时间戳] 后的内容
 // 时间戳的地区变体由 parseFlexibleV2Timestamp() 弹性解析器处理
@@ -97,7 +118,7 @@ const MESSAGE_LINE_REGEX_V2 = /^\[([^\]]+)\] (.+)$/
 
 // 从消息内容中分离昵称和实际内容
 // 格式：昵称: 内容（冒号后可能是空格、U+200E LTR Mark 或两者组合）
-const SENDER_CONTENT_REGEX = /^(.+?):[\s\u200E]+(.*)$/
+const SENDER_CONTENT_REGEX = /^(.+?):[\s\u200E]*(.*)$/
 
 // ==================== 系统消息识别 ====================
 
@@ -212,31 +233,15 @@ function parseFlexibleV2Timestamp(raw: string): number | null {
   str = str.replace(/,/g, ' ').replace(/\s+/g, ' ').trim()
 
   // 4. 提取日期部分（含 /）和时间部分（含 :）
-  const match = str.match(/^(\d{1,4}\/\d{1,2}\/\d{2,4})\s+(\d{1,2}:\d{2}(?::\d{2})?)$/)
+  const match = str.match(/^(\d{1,4}\/\d{1,2}\/\d{1,4})\s+(\d{1,2}:\d{2}(?::\d{2})?)$/)
   if (!match) return null
 
   const [, datePart, timePart] = match
   const dateParts = datePart.split('/').map((s) => parseInt(s, 10))
   const timeParts = timePart.split(':').map((s) => parseInt(s, 10))
 
-  // 5. 推断日期顺序
-  let year: number, month: number, day: number
-  if (dateParts[0] > 31) {
-    // 第一段 > 31 → 一定是年份 → YYYY/MM/DD
-    year = dateParts[0]
-    month = dateParts[1]
-    day = dateParts[2]
-  } else if (dateParts[2] > 31) {
-    // 第三段 > 31 → 一定是年份 → DD/MM/YYYY
-    day = dateParts[0]
-    month = dateParts[1]
-    year = dateParts[2]
-  } else {
-    // 全部 ≤ 31 → M/D/YY（2 位年份，00-99 → 2000-2099）
-    month = dateParts[0]
-    day = dateParts[1]
-    year = 2000 + dateParts[2]
-  }
+  const date = inferDateParts(dateParts)
+  if (!date) return null
 
   // 6. 解析时间
   let hour = timeParts[0]
@@ -247,9 +252,7 @@ function parseFlexibleV2Timestamp(raw: string): number | null {
   if (isPM === false && hour === 12) hour = 0
 
   // 7. 构造日期并校验
-  const date = new Date(year, month - 1, day, hour, minute, second)
-  const ts = Math.floor(date.getTime() / 1000)
-  return isNaN(ts) ? null : ts
+  return buildTimestamp(date.year, date.month, date.day, hour, minute, second)
 }
 
 /**
@@ -257,36 +260,92 @@ function parseFlexibleV2Timestamp(raw: string): number | null {
  * 支持：YYYY/M/D H:MM | DD/MM/YYYY, HH:MM | M/D/YY, HH:MM
  */
 function parseV1Timestamp(timeStr: string): number {
+  let str = timeStr.replace(/(?:\u2009|\u202F|\uFEFF|\u200E|\u200F|\u200B|\u200C|\u200D|\u2060)/g, ' ').trim()
+
+  let isPM: boolean | null = null
+  for (const [pattern, pm] of AMPM_MARKERS) {
+    if (pattern.test(str)) {
+      isPM = pm
+      str = str.replace(pattern, '').trim()
+      break
+    }
+  }
+
   // 移除逗号，规范化空格
-  const str = timeStr.replace(/,/g, '').replace(/\s+/g, ' ').trim()
-  const match = str.match(/^(\d{1,4})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):(\d{2})$/)
+  str = str.replace(/,/g, '').replace(/\s+/g, ' ').trim()
+  const match = str.match(/^(\d{1,4})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
   if (!match) {
     const normalized = timeStr.replace(/,/g, '').replace(/\//g, '-').replace(/\s+/, 'T') + ':00'
     return Math.floor(new Date(normalized).getTime() / 1000)
   }
 
   const parts = [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)]
-  const hour = parseInt(match[4], 10)
+  let hour = parseInt(match[4], 10)
   const minute = parseInt(match[5], 10)
+  const second = match[6] ? parseInt(match[6], 10) : 0
 
-  let year: number, month: number, day: number
+  if (isPM === true && hour !== 12) hour += 12
+  if (isPM === false && hour === 12) hour = 0
+
+  const date = inferDateParts(parts)
+  if (!date) return 0
+
+  return buildTimestamp(date.year, date.month, date.day, hour, minute, second) ?? 0
+}
+
+function inferDateParts(parts: number[]): { year: number; month: number; day: number } | null {
+  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return null
+
+  let year: number
+  let month: number
+  let day: number
   if (parts[0] > 31) {
     year = parts[0]
     month = parts[1]
     day = parts[2]
   } else if (parts[2] > 31) {
+    year = parts[2]
+    if (parts[1] > 12) {
+      month = parts[0]
+      day = parts[1]
+    } else {
+      day = parts[0]
+      month = parts[1]
+    }
+  } else if (parts[0] > 12) {
     day = parts[0]
     month = parts[1]
-    year = parts[2]
+    year = 2000 + parts[2]
   } else {
     month = parts[0]
     day = parts[1]
     year = 2000 + parts[2]
   }
 
-  const date = new Date(year, month - 1, day, hour, minute, 0)
+  return { year, month, day }
+}
+
+function buildTimestamp(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number
+): number | null {
+  const date = new Date(year, month - 1, day, hour, minute, second)
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day ||
+    date.getHours() !== hour ||
+    date.getMinutes() !== minute ||
+    date.getSeconds() !== second
+  ) {
+    return null
+  }
   const ts = Math.floor(date.getTime() / 1000)
-  return isNaN(ts) ? 0 : ts
+  return isNaN(ts) ? null : ts
 }
 
 // ==================== 成员信息 ====================
@@ -315,7 +374,7 @@ async function* parseWhatsApp(options: ParseOptions): AsyncGenerator<ParseEvent,
   onLog?.('info', `开始解析 WhatsApp TXT 文件，大小: ${(totalBytes / 1024 / 1024).toFixed(2)} MB`)
 
   // 收集数据
-  const chatName = extractNameFromFilePath(filePath)
+  const fileChatName = extractNameFromFilePath(filePath)
   const memberMap = new Map<string, MemberInfo>()
   const messages: ParsedMessage[] = []
 
@@ -448,6 +507,10 @@ async function* parseWhatsApp(options: ParseOptions): AsyncGenerator<ParseEvent,
   const realMemberCount = hasSystemMember ? memberMap.size - 1 : memberMap.size
 
   const chatType = realMemberCount > 2 ? ChatType.GROUP : ChatType.PRIVATE
+  const chatName =
+    chatType === ChatType.PRIVATE && !hasExplicitChatName(filePath)
+      ? inferPrivateChatNameFromMembers(memberMap, fileChatName)
+      : fileChatName
 
   // 发送 meta
   const meta: ParsedMeta = {

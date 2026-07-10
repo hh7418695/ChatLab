@@ -1,8 +1,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import * as yauzl from 'yauzl'
 import type { Entry, ZipFile } from 'yauzl'
-import { openPromise } from 'yauzl'
 import { ArchiveImportError } from './errors'
 import type {
   ArchiveEntryStreamOpener,
@@ -54,7 +55,8 @@ function validateEntry(entry: Entry, options: Required<ZipArchiveReaderOptions>)
   if (entry.isEncrypted()) {
     throw new ArchiveImportError('error.archive_encrypted', `Encrypted ZIP entry is not supported: ${entry.fileName}`)
   }
-  if (!entry.canDecodeFileData() || (entry.compressionMethod !== 0 && entry.compressionMethod !== 8)) {
+  const canDecodeFileData = (entry as Entry & { canDecodeFileData?: () => boolean }).canDecodeFileData
+  if (canDecodeFileData?.call(entry) === false || (entry.compressionMethod !== 0 && entry.compressionMethod !== 8)) {
     throw new ArchiveImportError(
       'error.archive_unsupported',
       `Unsupported ZIP compression method for entry: ${entry.fileName}`
@@ -91,11 +93,48 @@ export class ZipArchiveReader {
 
   private async open(): Promise<ZipFile> {
     try {
-      return await openPromise(this.archivePath, {
-        autoClose: true,
-        decodeStrings: true,
-        validateEntrySizes: true,
-        strictFileNames: true,
+      return await new Promise<ZipFile>((resolve, reject) => {
+        yauzl.open(
+          this.archivePath,
+          {
+            autoClose: true,
+            decodeStrings: true,
+            lazyEntries: true,
+            validateEntrySizes: true,
+            strictFileNames: true,
+          },
+          (error, zipFile) => {
+            if (error) {
+              reject(error)
+              return
+            }
+            if (!zipFile) {
+              reject(new Error('Failed to open ZIP archive'))
+              return
+            }
+            resolve(zipFile)
+          }
+        )
+      })
+    } catch (error) {
+      throw mapArchiveError(error)
+    }
+  }
+
+  private async openReadStream(zipFile: ZipFile, entry: Entry): Promise<Readable> {
+    try {
+      return await new Promise<Readable>((resolve, reject) => {
+        zipFile.openReadStream(entry, (error, stream) => {
+          if (error) {
+            reject(error)
+            return
+          }
+          if (!stream) {
+            reject(new Error(`Failed to open ZIP entry stream: ${entry.fileName}`))
+            return
+          }
+          resolve(stream)
+        })
       })
     } catch (error) {
       throw mapArchiveError(error)
@@ -118,31 +157,50 @@ export class ZipArchiveReader {
     const zipFile = await this.open()
     let count = 0
     try {
-      for await (const entry of zipFile.eachEntry()) {
-        count++
-        if (count > this.options.maxEntries) {
-          throw new ArchiveImportError('error.archive_limit_exceeded', 'ZIP archive contains too many entries')
+      await new Promise<void>((resolve, reject) => {
+        let settled = false
+        const fail = (error: unknown) => {
+          if (settled) return
+          settled = true
+          reject(error)
         }
-        validateEntry(entry, this.options)
+        zipFile.once('error', fail)
+        zipFile.once('end', () => {
+          if (settled) return
+          settled = true
+          resolve()
+        })
+        zipFile.on('entry', (entry: Entry) => {
+          void (async () => {
+            count++
+            if (count > this.options.maxEntries) {
+              throw new ArchiveImportError('error.archive_limit_exceeded', 'ZIP archive contains too many entries')
+            }
+            validateEntry(entry, this.options)
 
-        let opened = false
-        const openStream: ArchiveEntryStreamOpener = async () => {
-          if (opened) {
-            throw new ArchiveImportError('error.archive_corrupt', `ZIP entry stream opened twice: ${entry.fileName}`)
-          }
-          opened = true
-          try {
-            return await zipFile.openReadStreamPromise(entry)
-          } catch (error) {
-            throw mapArchiveError(error)
-          }
-        }
-        await visitor(toSummary(entry), openStream)
-      }
+            let opened = false
+            const openStream: ArchiveEntryStreamOpener = async () => {
+              if (opened) {
+                throw new ArchiveImportError(
+                  'error.archive_corrupt',
+                  `ZIP entry stream opened twice: ${entry.fileName}`
+                )
+              }
+              opened = true
+              return this.openReadStream(zipFile, entry)
+            }
+            await visitor(toSummary(entry), openStream)
+            zipFile.readEntry()
+          })().catch(fail)
+        })
+        zipFile.readEntry()
+      })
     } catch (error) {
       throw mapArchiveError(error)
     } finally {
-      if (zipFile.isOpen) zipFile.close()
+      if (zipFile.isOpen) {
+        zipFile.close()
+      }
     }
   }
 

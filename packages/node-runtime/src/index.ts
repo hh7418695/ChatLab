@@ -20,6 +20,7 @@ export {
   validateArchiveEntryName,
   ArchiveImportError,
   GoogleChatTakeoutResolver,
+  WhatsAppZipResolver,
   ArchiveImportSourceManager,
 } from './import'
 export type {
